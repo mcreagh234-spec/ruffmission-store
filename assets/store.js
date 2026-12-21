@@ -1,5 +1,5 @@
 /* RuffMission storefront — no platform, no dependencies.
-   Everything comes from data/catalog.json. Checkout goes through /.netlify/functions/checkout (Square). */
+   Everything comes from data/catalog.json. Checkout hands off to Whop hosted checkout. */
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -142,7 +142,7 @@
 
   function checkout() {
     if (!cartLines().length) return;
-    location.href = 'checkout.html';
+    location.href = 'https://whop.com/matthew-creagh/ruffmission/';
   }
 
   async function submitForm(e, ok) {
