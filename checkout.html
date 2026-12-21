@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checkout – RuffMission™</title><meta name="description" content="Secure checkout">
+<meta property="og:title" content="Checkout – RuffMission™"><meta property="og:description" content="Secure checkout"><meta property="og:image" content="images/ruff-1.jpg">
+<link rel="icon" href="images/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap"></noscript>
+<link rel="stylesheet" href="assets/styles.css"><link rel="stylesheet" href="assets/checkout.css"><meta name="robots" content="noindex">
+<script src="assets/pixel.js"></script><script src="assets/checkout.js" defer></script></head>
+<body class="co-body">
+<header class="co-head"><span class="co-spacer"></span><a href="index.html" class="co-logo"><img src="images/logo.png" alt="RuffMission"></a><a href="index.html" class="co-back" aria-label="Back to store"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 8h14l-1 13H6L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></a></header>
+
+<button class="co-sum-toggle" type="button" aria-expanded="false"><span>Show order summary <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></span><b class="co-total-sm"></b></button>
+
+<div class="co-wrap">
+  <main class="co-main">
+    <section class="co-whop">
+      <h2>Secure checkout</h2>
+      <p class="co-sub">Enter your details and pay securely below. All transactions are encrypted.</p>
+      <div id="whop-mount"><p class="co-loading">Loading secure checkout…</p></div>
+      <p class="co-secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> Payments are processed securely by Whop. We never see or store your card number.</p>
+      <nav class="co-links"><a href="policies.html#returns">Refund policy</a><a href="policies.html#shipping">Shipping</a><a href="policies.html#privacy">Privacy policy</a><a href="policies.html#terms">Terms of service</a></nav>
+    </section>
+  </main>
+
+  <aside class="co-side" aria-label="Order summary">
+    <div class="co-lines"></div>
+    <div class="co-totals">
+      <div><span>Subtotal</span><span class="co-sub-v"></span></div>
+      <div><span class="co-ship-lbl">Shipping</span><span class="co-ship-v"></span></div>
+      <div class="co-grand"><span>Total</span><span><small>USD</small> <b class="co-total"></b></span></div>
+    </div>
+  </aside>
+</div>
+
+<div class="co-empty" hidden><p>Your cart is empty.</p><a class="co-btn" href="index.html">Continue shopping</a></div>
+</body></html>
