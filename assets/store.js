@@ -374,7 +374,7 @@
     if (cf) cf.addEventListener('submit', (e) => submitForm(e, () => { cf.reset(); $('.notice').classList.add('show'); }));
     if (document.body.dataset.page === 'thanks') {
       writeCart([]);
-      const qp = new URLSearchParams(location.search), on = qp.get('order'), rc = qp.get('receipt');
+      const qp = new URLSearchParams(location.search), on = qp.get('order') || qp.get('payment'), rc = qp.get('receipt');
       if (on) $('.order-no')?.insertAdjacentHTML('beforeend', `Order number: <b>${esc(on)}</b>`);
       if (rc && /^https:\/\/[a-z0-9.-]*squareup(sandbox)?\.com\//i.test(rc)) $('.order-no')?.insertAdjacentHTML('beforeend', ` · <a href="${esc(rc)}" target="_blank" rel="noopener">View receipt</a>`);
     }

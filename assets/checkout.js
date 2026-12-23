@@ -1,4 +1,4 @@
-/* RuffMission on-site checkout — Whop embedded checkout + branded order summary.
+/* RuffMission on-site checkout — Whop Elements embedded checkout + branded order summary.
    The Whop embed collects email, shipping address and payment; this page renders
    the order summary and loads the plan that matches the bundle the shopper chose. */
 (() => {
@@ -55,36 +55,42 @@
     return price;
   }
 
-  /* Fired by Whop when the payment succeeds (attribute data-whop-checkout-on-complete). */
-  window.whopComplete = function (data) {
-    try {
-      const l = primary(), price = l ? linePrice(l) : 0, p = l ? product(l.handle) : null;
-      const receipt = (data && (data.receipt_id || data.receiptId || data.id)) || '';
-      sessionStorage.setItem('tt_purchase', JSON.stringify({
-        value: price / 100, ids: p ? [p.handle] : [], num: 1, order: receipt,
-      }));
-    } catch {}
-    const receipt = (data && (data.receipt_id || data.receiptId || data.id)) || '';
-    location.href = 'thank-you.html' + (receipt ? ('?order=' + encodeURIComponent(receipt)) : '');
-  };
+  const ELEMENTS_SRC = 'https://cdn.whop.com/elements/amber/elements.js';
+  const loadElements = () => new Promise((res, rej) => {
+    if (window.WhopElements) return res();
+    const s = document.createElement('script');
+    s.src = ELEMENTS_SRC; s.setAttribute('data-whop-elements', '');
+    s.onload = res; s.onerror = rej;
+    document.head.appendChild(s);
+  });
 
-  function mountWhop(planId) {
-    const host = $('#whop-mount');
-    host.innerHTML = '';
-    const el = document.createElement('div');
-    el.id = 'whop-embedded-checkout';
-    el.setAttribute('data-whop-checkout-plan-id', planId);
-    el.setAttribute('data-whop-checkout-theme', 'light');
-    el.setAttribute('data-whop-checkout-theme-accent-color', 'gold');
-    el.setAttribute('data-whop-checkout-on-complete', 'whopComplete');
-    host.appendChild(el);
-    // The loader auto-initialises any element with data-whop-checkout-plan-id that is
-    // present when it runs. Append it after the element so it always finds this one.
-    const SRC = 'https://js.whop.com/static/checkout/loader.js';
-    if (!document.querySelector(`script[src="${SRC}"]`)) {
-      const s = document.createElement('script');
-      s.async = true; s.defer = true; s.src = SRC;
-      document.head.appendChild(s);
+  /* If the embed can't load, still let the shopper pay via the plan's direct Whop link. */
+  function fallback(planId) {
+    $('#whop-mount').innerHTML = `<div style="padding:2rem 1rem;text-align:center">
+      <a class="co-btn" href="https://whop.com/checkout/${esc(planId)}" style="display:inline-block;text-decoration:none">Continue to secure checkout</a></div>`;
+  }
+
+  async function mountWhop(planId, l) {
+    // Remember what is being bought, so the thank-you page can fire the Purchase pixel.
+    try {
+      const p = product(l.handle);
+      sessionStorage.setItem('tt_pending', JSON.stringify({ value: linePrice(l) / 100, ids: [p.handle], num: 1 }));
+    } catch {}
+    const returnUrl = location.origin + '/thank-you.html';
+    try {
+      await loadElements();
+      const whop = window.WhopElements();
+      const checkout = whop.checkout.create({
+        plan: planId,
+        returnUrl,
+        metadata: { store: 'ruffmission', bundle: l.tier || 'solo' },
+        onComplete: () => { location.href = returnUrl + '?status=succeeded'; },
+      });
+      $('#whop-mount').innerHTML = '';
+      checkout.create('checkout').mount('#whop-mount');
+    } catch (e) {
+      console.error('Whop embed failed', e);
+      fallback(planId);
     }
   }
 
@@ -103,7 +109,9 @@
     }
     renderSummary(l);
     const planId = PLAN_BY_TIER[l.tier] || FALLBACK_PLAN;
-    mountWhop(planId);
+    const st = new URLSearchParams(location.search).get('status');
+    if (st && st !== 'succeeded') $('.co-whop .co-sub').insertAdjacentHTML('afterend', `<p class="co-error" role="alert">${st === 'canceled' ? 'Payment was canceled.' : 'Your payment didn\u2019t go through.'} Please try again.</p>`);
+    mountWhop(planId, l);
 
     const toggle = $('.co-sum-toggle');
     if (toggle) toggle.addEventListener('click', () => {
