@@ -1,126 +1,184 @@
-/* RuffMission on-site checkout — Whop Elements embedded checkout + branded order summary.
-   The Whop embed collects email, shipping address and payment; this page renders
-   the order summary and loads the plan that matches the bundle the shopper chose. */
+/* RuffMission on-site checkout — our own Shopify-style form + Whop's secure card field (Whop Elements).
+   Flow: the card field makes a single-use confirmation token in the browser; our Netlify function
+   (/.netlify/functions/whop-pay) creates the payment with the secret API key. */
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const PH = 'images/placeholder.svg';
   const CART_KEY = 'tt_cart_v2';
-
-  /* Whop plan id for each bundle tier. Each is one of your "once" prices in Whop. */
-  const PLAN_BY_TIER = {
-    'solo':       'plan_7Idvsve4GUzy9', // $29.99 · 1 Grenade
-    'two-pack':   'plan_F6btRqs8SJiG7', // $59.99 · 2 + 1 free
-    'three-pack': 'plan_U7D6hDOcqZsHq', // $89.99 · 3 + 2 free (confirmed $89.99)
-  };
-  const FALLBACK_PLAN = 'plan_7Idvsve4GUzy9';
+  const FORM_KEY = 'tt_checkout_contact';
+  const API = '/.netlify/functions/whop-pay';
+  const ELEMENTS_SRC = 'https://cdn.whop.com/elements/amber/elements.js';
+  // Used only if our payment server isn't reachable: send the shopper to the plan's own Whop checkout.
+  const FALLBACK_PLANS = { 'solo': 'plan_7Idvsve4GUzy9', 'two-pack': 'plan_F6btRqs8SJiG7', 'three-pack': 'plan_U7D6hDOcqZsHq' };
+  let CAT, CFG, payments, totalCents = 0, busy = false, ready = false, LINE = null;
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
   const readCart = () => { try { return JSON.parse(localStorage.getItem(CART_KEY)) || []; } catch { return []; } };
-
-  let CAT = null;
   const product = (h) => CAT.products.find((p) => p.handle === h);
   const optVal = (p, n, v) => p.options?.find((o) => o.name === n)?.values.find((x) => x.name === v);
   const lines = () => readCart().filter((l) => product(l.handle) && Array.isArray(l.units));
+  const tierOf = (l) => product(l.handle).bundles?.tiers.find((x) => x.id === l.tier) || null;
+  const linePrice = (l) => { const t = tierOf(l); return t ? t.price_cents : product(l.handle).price_cents; };
 
-  function tierOf(l) {
-    const p = product(l.handle), b = p.bundles;
-    return b?.tiers.find((x) => x.id === l.tier) || null;
-  }
-  function linePrice(l) {
-    const p = product(l.handle), t = tierOf(l);
-    return t ? t.price_cents : p.price_cents;
+  const US_STATES = 'AL,AK,AZ,AR,CA,CO,CT,DE,DC,FL,GA,HI,ID,IL,IN,IA,KS,KY,LA,ME,MD,MA,MI,MN,MS,MO,MT,NE,NV,NH,NJ,NM,NY,NC,ND,OH,OK,OR,PA,RI,SC,SD,TN,TX,UT,VT,VA,WA,WV,WI,WY,PR'.split(',');
+  function renderState() {
+    const c = $('#country').value, w = $('#state-wrap'), prev = $('#state')?.value || '';
+    if (c === 'US') {
+      w.innerHTML = `<select id="state" name="state" autocomplete="address-level1" required><option value="">State</option>${US_STATES.map((s) => `<option ${s === prev ? 'selected' : ''}>${s}</option>`).join('')}</select><label for="state">State</label>`;
+    } else {
+      w.innerHTML = `<input id="state" name="state" autocomplete="address-level1" placeholder=" " value="${esc(prev)}" ${c === 'CA' || c === 'AU' ? 'required' : ''}><label for="state">${c === 'GB' ? 'County (optional)' : 'State / Province'}</label>`;
+    }
+    $('label[for="zip"]').textContent = c === 'US' ? 'ZIP code' : 'Postal code';
   }
 
-  /* The embed checks out one plan, so the page represents the chosen bundle (first line). */
-  function primary() {
+  /* One Whop payment = one bundle, so checkout covers the bundle the shopper chose (first cart line). */
+  function renderSummary() {
     const ls = lines();
-    return ls.length ? ls[0] : null;
-  }
-
-  function renderSummary(l) {
-    const p = product(l.handle), t = tierOf(l);
+    if (!ls.length) { $('.co-wrap').hidden = true; $('.co-sum-toggle').hidden = true; $('.co-empty').hidden = false; return false; }
+    const l = LINE = ls[0], p = product(l.handle), t = tierOf(l);
     const thumb = optVal(p, 'Variant', l.units[0]?.Variant)?.thumb || p.images?.[0] || PH;
     const price = linePrice(l);
-    $('.co-lines').innerHTML =
-      `<div class="co-line"><div class="co-thumb"><img src="${esc(thumb)}" alt="" onerror="this.src='${PH}'"><span>1</span></div>
-        <div class="co-li"><b>${esc(p.title)}</b>${t ? `<small>${esc(t.title)}</small>` : ''}
-        ${l.units.map((u, j) => `<small>${l.units.length > 1 ? `#${j + 1} ` : ''}${esc(Object.values(u).join(' / '))}</small>`).join('')}</div>
-        <b>${money(price)}</b></div>`;
+    $('.co-lines').innerHTML = `<div class="co-line"><div class="co-thumb"><img src="${esc(thumb)}" alt="" onerror="this.src='${PH}'"><span>1</span></div>
+      <div class="co-li"><b>${esc(p.title)}</b>${t ? `<small>${esc(t.title)}</small>` : ''}</div><b>${money(price)}</b></div>`;
+    $('.co-ships').innerHTML = `<label class="co-ship on"><input type="radio" name="ship" value="standard" checked><span class="rdo"></span>
+      <span class="co-ship-name"><b>Free Shipping</b><small>4–9 business days</small></span><b class="co-ship-price">FREE</b></label>`;
+    totalCents = price;
     $('.co-sub-v').textContent = money(price);
     $('.co-ship-v').textContent = 'FREE';
     $('.co-ship-lbl').textContent = 'Shipping';
     $('.co-total').textContent = money(price);
     $('.co-total-sm').textContent = money(price);
-    return price;
+    $('#pay-btn').textContent = `Pay now · ${money(price)}`;
+    return true;
   }
 
-  const ELEMENTS_SRC = 'https://cdn.whop.com/elements/amber/elements.js';
-  const loadElements = () => new Promise((res, rej) => {
-    if (window.WhopElements) return res();
-    const s = document.createElement('script');
-    s.src = ELEMENTS_SRC; s.setAttribute('data-whop-elements', '');
-    s.onload = res; s.onerror = rej;
-    document.head.appendChild(s);
+  const showError = (msg) => { const e = $('.co-error'); e.textContent = msg; e.hidden = !msg; if (msg) e.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+
+  function customer() {
+    const v = (id) => $('#' + id)?.value.trim() || '';
+    return { email: v('email'), phone: v('phone'), firstName: v('firstName'), lastName: v('lastName'),
+      address: { line1: v('line1'), line2: v('line2'), city: v('city'), state: v('state'), zip: v('zip'), country: v('country') } };
+  }
+  function validate() {
+    for (const el of $$('input[required],select[required]', $('#co-form'))) {
+      if (el.type === 'email') el.value = el.value.replace(/\s+/g, '');
+      if (!el.value.trim() || (el.type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(el.value.trim()))) {
+        el.closest('.f')?.classList.add('bad'); el.focus();
+        showError(el.type === 'email' ? 'Enter a valid email address.' : 'Please fill in all required delivery details.');
+        return false;
+      }
+    }
+    if (!ready) { showError('Please complete your card details.'); return false; }
+    return true;
+  }
+  const saveForm = () => { try { localStorage.setItem(FORM_KEY, JSON.stringify(customer())); } catch {} };
+  function restoreForm() {
+    try {
+      const c = JSON.parse(localStorage.getItem(FORM_KEY)); if (!c) return;
+      for (const k of ['email', 'phone', 'firstName', 'lastName']) if (c[k]) $('#' + k).value = c[k];
+      if (c.address) { $('#country').value = c.address.country || 'US'; renderState(); for (const k of ['line1', 'line2', 'city', 'state', 'zip']) if (c.address[k] && $('#' + k)) $('#' + k).value = c.address[k]; }
+    } catch {}
+  }
+
+  function done(paymentId) {
+    try { sessionStorage.setItem('tt_purchase', JSON.stringify({ value: totalCents / 100, ids: [LINE.handle], num: 1, order: paymentId })); sessionStorage.removeItem('tt_pending'); } catch {}
+    try { localStorage.removeItem(CART_KEY); } catch {}
+    location.href = `thank-you.html?order=${encodeURIComponent(paymentId || '')}`;
+  }
+  const fail = (msg) => { busy = false; $('.co-overlay').hidden = true; $('#pay-btn').disabled = !ready; showError(msg || ''); };
+
+  async function run() {
+    if (busy) return;
+    showError('');
+    if (!validate()) return;
+    saveForm();
+    busy = true; $('.co-overlay').hidden = false; $('#pay-btn').disabled = true;
+    const c = customer(), name = `${c.firstName} ${c.lastName}`.trim();
+    const address = { line1: c.address.line1, line2: c.address.line2 || undefined, city: c.address.city, state: c.address.state || undefined, postal_code: c.address.zip, country: c.address.country };
+    try {
+      let tok;
+      try {
+        tok = await payments.createConfirmationToken({ billingDetails: { email: c.email, name, phone: c.phone || undefined, address } });
+      } catch (e) {
+        if (String(e?.code || e?.message || '').includes('payment_request_cancelled')) return fail('');
+        throw new Error(e?.message ? `Please check your card details: ${e.message}` : 'Please check your card details.');
+      }
+      try { sessionStorage.setItem('tt_pending', JSON.stringify({ value: totalCents / 100, ids: [LINE.handle], num: 1 })); } catch {}
+      const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: LINE.tier || 'solo', confirmationToken: tok.confirmationToken, email: c.email, phone: c.phone, name, address }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) throw new Error(j.error || 'Payment failed. Please try again.');
+      if (j.status === 'paid') return done(j.id);
+      if (!j.clientSecret) throw new Error('Payment could not be completed. Please try again.');
+      const r = await window.WhopElements().payments.handleNextAction({ clientSecret: j.clientSecret, returnUrl: location.origin + '/thank-you.html' });
+      if (r.redirected) return; // bank/3DS page; they come back to thank-you.html
+      if (r.status === 'succeeded' || r.status === 'paid' || r.status === 'processing') return done(j.id);
+      throw new Error(r.lastPaymentError?.message || 'Your card was not charged. Please try again or use another card.');
+    } catch (e) {
+      fail(e.message || 'Payment failed. Please try again.');
+    }
+  }
+
+  const loadScript = (src) => new Promise((ok, bad) => {
+    if (window.WhopElements) return ok();
+    const s = document.createElement('script'); s.src = src; s.setAttribute('data-whop-elements', ''); s.onload = ok; s.onerror = bad; document.head.append(s);
   });
 
-  /* If the embed can't load, still let the shopper pay via the plan's direct Whop link. */
-  function fallback(planId) {
-    $('#whop-mount').innerHTML = `<div style="padding:2rem 1rem;text-align:center">
-      <a class="co-btn" href="https://whop.com/checkout/${esc(planId)}" style="display:inline-block;text-decoration:none">Continue to secure checkout</a></div>`;
-  }
-
-  async function mountWhop(planId, l) {
-    // Remember what is being bought, so the thank-you page can fire the Purchase pixel.
+  async function initWhop() {
+    const unavailable = (msg) => { $('#card-container').innerHTML = `<p class="co-loading">${esc(msg)}</p>`; };
+    // Start loading Whop's script while we ask our server which plan to use.
+    const scriptP = loadScript(ELEMENTS_SRC);
     try {
-      const p = product(l.handle);
-      sessionStorage.setItem('tt_pending', JSON.stringify({ value: linePrice(l) / 100, ids: [p.handle], num: 1 }));
-    } catch {}
-    const returnUrl = location.origin + '/thank-you.html';
-    try {
-      await loadElements();
-      const whop = window.WhopElements();
-      const checkout = whop.checkout.create({
-        plan: planId,
-        returnUrl,
-        metadata: { store: 'ruffmission', bundle: l.tier || 'solo' },
-        onComplete: () => { location.href = returnUrl + '?status=succeeded'; },
-      });
-      $('#whop-mount').innerHTML = '';
-      checkout.create('checkout').mount('#whop-mount');
+      const r = await fetch(API);
+      CFG = await r.json();
+      if (!r.ok || !CFG.ok) throw new Error(CFG.error || 'config');
     } catch (e) {
-      console.error('Whop embed failed', e);
-      fallback(planId);
+      console.error(e);
+      const fp = FALLBACK_PLANS[LINE.tier || 'solo'];
+      $('#card-container').innerHTML = `<div style="padding:1.2rem 0;text-align:center"><a class="co-btn" style="display:block;text-decoration:none" href="https://whop.com/checkout/${esc(fp)}">Continue to secure payment</a><p class="co-loading" style="margin-top:.6rem">You'll finish paying on our secure payment page.</p></div>`;
+      $('#pay-btn').hidden = true;
+      return;
     }
-  }
-
-  async function init() {
+    const plan = CFG.plans?.[LINE.tier || 'solo'];
+    if (!plan) return unavailable('This bundle is not available right now. Please contact us.');
     try {
-      const res = await fetch('data/catalog.json');
-      CAT = await res.json();
-    } catch {
-      $('#whop-mount').innerHTML = '<p class="co-loading">Could not load checkout. Please refresh.</p>';
-      return;
+      await scriptP;
+      payments = window.WhopElements().payments.create({ accountId: CFG.accountId, plan, returnUrl: location.origin + '/thank-you.html' });
+      $('#card-container').innerHTML = '';
+      payments.create('payment', { onChange: (e) => { ready = !!e?.complete; $('#pay-btn').disabled = !ready || busy; } }).mount('#card-container');
+      payments.create('branding').mount('#whop-branding');
+    } catch (e) {
+      console.error('Whop elements failed', e);
+      unavailable('Secure payment could not load. Please refresh the page.');
     }
-    const l = primary();
-    if (!l) {
-      $('.co-wrap').hidden = true; $('.co-sum-toggle').hidden = true; $('.co-empty').hidden = false;
-      return;
-    }
-    renderSummary(l);
-    const planId = PLAN_BY_TIER[l.tier] || FALLBACK_PLAN;
-    const st = new URLSearchParams(location.search).get('status');
-    if (st && st !== 'succeeded') $('.co-whop .co-sub').insertAdjacentHTML('afterend', `<p class="co-error" role="alert">${st === 'canceled' ? 'Payment was canceled.' : 'Your payment didn\u2019t go through.'} Please try again.</p>`);
-    mountWhop(planId, l);
-
-    const toggle = $('.co-sum-toggle');
-    if (toggle) toggle.addEventListener('click', () => {
-      const open = document.body.classList.toggle('co-sum-open');
-      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-      toggle.querySelector('span').firstChild.textContent = open ? 'Hide order summary ' : 'Show order summary ';
-    });
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  function applyTheme() {
+    const t = CAT.store.theme; if (!t) return;
+    const r = document.documentElement.style;
+    if (t.primary) r.setProperty('--olive', t.primary);
+    if (t.primary_dark) r.setProperty('--olive-dark', t.primary_dark);
+    if (t.accent) r.setProperty('--accent', t.accent);
+    if (t.font) r.setProperty('--font', t.font);
+  }
+  async function boot() {
+    try { CAT = await (await fetch('data/catalog.json')).json(); }
+    catch { showError('Store data failed to load. Please refresh.'); return; }
+    applyTheme();
+    renderState();
+    restoreForm();
+    if (!renderSummary()) return;
+    window.ttPixel?.track('InitiateCheckout', { content_ids: [LINE.handle], content_type: 'product', value: totalCents / 100, currency: 'USD', num_items: 1 });
+    const st = new URLSearchParams(location.search).get('status');
+    if (st && st !== 'succeeded') showError(st === 'canceled' ? 'Payment was canceled. Please try again.' : 'Your payment didn’t go through. Please try again.');
+    $('#country').addEventListener('change', renderState);
+    $('#co-form').addEventListener('input', (e) => e.target.closest('.f')?.classList.remove('bad'));
+    $('#co-form').addEventListener('submit', (e) => { e.preventDefault(); if (payments) run(); });
+    const t = $('.co-sum-toggle');
+    t.addEventListener('click', () => { const open = document.body.classList.toggle('sum-open'); t.setAttribute('aria-expanded', open); t.querySelector('span').firstChild.textContent = open ? 'Hide order summary ' : 'Show order summary '; });
+    initWhop();
+  }
+  document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', boot) : boot();
 })();
