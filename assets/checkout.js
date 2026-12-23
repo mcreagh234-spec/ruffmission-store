@@ -90,7 +90,7 @@
 
   async function init() {
     try {
-      const res = await fetch('data/catalog.json', { cache: 'no-store' });
+      const res = await fetch('data/catalog.json');
       CAT = await res.json();
     } catch {
       $('#whop-mount').innerHTML = '<p class="co-loading">Could not load checkout. Please refresh.</p>';

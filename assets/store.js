@@ -269,13 +269,17 @@
   }
 
   /* ---------- other sections ---------- */
-  const videoBox = (v, cls) => `<div class="${cls}"><video src="${esc(v.src)}" ${v.poster ? `poster="${esc(v.poster)}"` : ''} muted loop playsinline autoplay preload="metadata"></video>
+  const videoBox = (v, cls) => `<div class="${cls}"><video src="${esc(v.src)}" ${v.poster ? `poster="${esc(v.poster)}"` : ''} muted loop playsinline preload="none"></video>
       ${v.poster ? '' : `<div class="vph"><small>Add ${esc(v.src)}</small></div>`}</div>`;
   function wireVideo(box) {
     const v = $('video', box);
     const missing = () => box.classList.add('missing');
     v.addEventListener('error', missing); if (v.networkState === 3) missing();
     v.addEventListener('loadeddata', () => box.classList.remove('missing'));
+    /* Only download + play while on screen (saves several MB on first load). */
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { v.preload = 'auto'; v.play().catch(() => {}); } else v.pause(); }), { rootMargin: '200px' }).observe(v);
+    } else { v.preload = 'auto'; v.play().catch(() => {}); }
   }
   function renderVideos(sec) {
     const vids = (PG ? PG.videos : CAT.store.videos) || []; if (!vids.length) return sec.remove();
@@ -352,7 +356,7 @@
     if (t.font) r.setProperty('--font', t.font);
   }
   async function boot() {
-    try { CAT = await (await fetch('data/catalog.json', { cache: 'no-cache' })).json(); }
+    try { CAT = await (await fetch('data/catalog.json')).json(); }
     catch { document.body.classList.add('ready'); document.body.insertAdjacentHTML('afterbegin', '<p style="padding:20px">Store data failed to load.</p>'); return; }
     applyTheme();
     chrome();
