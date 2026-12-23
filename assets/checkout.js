@@ -8,11 +8,11 @@
 
   /* Whop plan id for each bundle tier. Each is one of your "once" prices in Whop. */
   const PLAN_BY_TIER = {
-    'solo':       'plan_U7D6hDOcqZsHq', // $29.99 · 1 Grenade
+    'solo':       'plan_7Idvsve4GUzy9', // $29.99 · 1 Grenade
     'two-pack':   'plan_F6btRqs8SJiG7', // $59.99 · 2 + 1 free
-    'three-pack': 'plan_7Idvsve4GUzy9', // $89.99 · 3 + 2 free
+    'three-pack': 'plan_U7D6hDOcqZsHq', // $89.99 · 3 + 2 free (confirmed $89.99)
   };
-  const FALLBACK_PLAN = 'plan_U7D6hDOcqZsHq';
+  const FALLBACK_PLAN = 'plan_7Idvsve4GUzy9';
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (c) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(c / 100);
