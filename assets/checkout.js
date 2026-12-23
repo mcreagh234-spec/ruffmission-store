@@ -33,26 +33,31 @@
     $('label[for="zip"]').textContent = c === 'US' ? 'ZIP code' : 'Postal code';
   }
 
-  /* One Whop payment = one bundle, so checkout covers the bundle the shopper chose (first cart line). */
+  /* The whole cart is charged in one Whop payment: each bundle is a Whop plan, sent with its quantity. */
   function renderSummary() {
     const ls = lines();
     if (!ls.length) { $('.co-wrap').hidden = true; $('.co-sum-toggle').hidden = true; $('.co-empty').hidden = false; return false; }
-    const l = LINE = ls[0], p = product(l.handle), t = tierOf(l);
-    const thumb = optVal(p, 'Variant', l.units[0]?.Variant)?.thumb || p.images?.[0] || PH;
-    const price = linePrice(l);
-    $('.co-lines').innerHTML = `<div class="co-line"><div class="co-thumb"><img src="${esc(thumb)}" alt="" onerror="this.src='${PH}'"><span>1</span></div>
-      <div class="co-li"><b>${esc(p.title)}</b>${t ? `<small>${esc(t.title)}</small>` : ''}</div><b>${money(price)}</b></div>`;
+    LINE = ls[0];
+    $('.co-lines').innerHTML = ls.map((l) => {
+      const p = product(l.handle), t = tierOf(l), q = Math.max(1, l.qty || 1);
+      const thumb = optVal(p, 'Variant', l.units[0]?.Variant)?.thumb || p.images?.[0] || PH;
+      return `<div class="co-line"><div class="co-thumb"><img src="${esc(thumb)}" alt="" onerror="this.src='${PH}'"><span>${q}</span></div>
+        <div class="co-li"><b>${esc(p.title)}</b>${t ? `<small>${esc(t.title)}</small>` : ''}</div><b>${money(linePrice(l) * q)}</b></div>`;
+    }).join('');
     $('.co-ships').innerHTML = `<label class="co-ship on"><input type="radio" name="ship" value="standard" checked><span class="rdo"></span>
       <span class="co-ship-name"><b>Free Shipping</b><small>4–9 business days</small></span><b class="co-ship-price">FREE</b></label>`;
-    totalCents = price;
-    $('.co-sub-v').textContent = money(price);
+    totalCents = ls.reduce((n, l) => n + linePrice(l) * Math.max(1, l.qty || 1), 0);
+    $('.co-sub-v').textContent = money(totalCents);
     $('.co-ship-v').textContent = 'FREE';
     $('.co-ship-lbl').textContent = 'Shipping';
-    $('.co-total').textContent = money(price);
-    $('.co-total-sm').textContent = money(price);
-    $('#pay-btn').textContent = `Pay now · ${money(price)}`;
+    $('.co-total').textContent = money(totalCents);
+    $('.co-total-sm').textContent = money(totalCents);
+    $('#pay-btn').textContent = `Pay now · ${money(totalCents)}`;
     return true;
   }
+  const cartItems = () => lines().map((l) => ({ tier: l.tier || 'solo', qty: Math.max(1, Math.min(10, l.qty || 1)) }));
+  const itemCount = () => cartItems().reduce((n, i) => n + i.qty, 0);
+  const cartIds = () => [...new Set(lines().map((l) => l.handle))];
 
   const showError = (msg) => { const e = $('.co-error'); e.textContent = msg; e.hidden = !msg; if (msg) e.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
 
@@ -83,7 +88,7 @@
   }
 
   function done(paymentId) {
-    try { sessionStorage.setItem('tt_purchase', JSON.stringify({ value: totalCents / 100, ids: [LINE.handle], num: 1, order: paymentId })); sessionStorage.removeItem('tt_pending'); } catch {}
+    try { sessionStorage.setItem('tt_purchase', JSON.stringify({ value: totalCents / 100, ids: cartIds(), num: itemCount(), order: paymentId })); sessionStorage.removeItem('tt_pending'); } catch {}
     try { localStorage.removeItem(CART_KEY); } catch {}
     location.href = `thank-you.html?order=${encodeURIComponent(paymentId || '')}`;
   }
@@ -105,9 +110,9 @@
         if (String(e?.code || e?.message || '').includes('payment_request_cancelled')) return fail('');
         throw new Error(e?.message ? `Please check your card details: ${e.message}` : 'Please check your card details.');
       }
-      try { sessionStorage.setItem('tt_pending', JSON.stringify({ value: totalCents / 100, ids: [LINE.handle], num: 1 })); } catch {}
+      try { sessionStorage.setItem('tt_pending', JSON.stringify({ value: totalCents / 100, ids: cartIds(), num: itemCount() })); } catch {}
       const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tier: LINE.tier || 'solo', confirmationToken: tok.confirmationToken, email: c.email, phone: c.phone, name, address }) });
+        body: JSON.stringify({ items: cartItems(), expectedTotal: totalCents, confirmationToken: tok.confirmationToken, email: c.email, phone: c.phone, name, address }) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok) throw new Error(j.error || 'Payment failed. Please try again.');
       if (j.status === 'paid') return done(j.id);
@@ -141,8 +146,9 @@
       $('#pay-btn').hidden = true;
       return;
     }
-    const plan = CFG.plans?.[LINE.tier || 'solo'];
-    if (!plan) return unavailable('This bundle is not available right now. Please contact us.');
+    const missing = cartItems().find((i) => !CFG.plans?.[i.tier]);
+    if (missing) return unavailable('A bundle in your cart is not available right now. Please contact us.');
+    const plan = CFG.plans[cartItems()[0].tier];
     try {
       await scriptP;
       payments = window.WhopElements().payments.create({ accountId: CFG.accountId, plan, returnUrl: location.origin + '/thank-you.html' });
@@ -170,7 +176,7 @@
     renderState();
     restoreForm();
     if (!renderSummary()) return;
-    window.ttPixel?.track('InitiateCheckout', { content_ids: [LINE.handle], content_type: 'product', value: totalCents / 100, currency: 'USD', num_items: 1 });
+    window.ttPixel?.track('InitiateCheckout', { content_ids: cartIds(), content_type: 'product', value: totalCents / 100, currency: 'USD', num_items: itemCount() });
     const st = new URLSearchParams(location.search).get('status');
     if (st && st !== 'succeeded') showError(st === 'canceled' ? 'Payment was canceled. Please try again.' : 'Your payment didn’t go through. Please try again.');
     $('#country').addEventListener('change', renderState);

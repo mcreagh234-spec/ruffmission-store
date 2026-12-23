@@ -1,6 +1,6 @@
 // Whop on-site checkout backend.
 //   GET  → { ok, accountId, plans: { solo, two-pack, three-pack } }  (plan for each bundle, matched by real Whop price)
-//   POST → creates the payment from the browser's confirmation token; returns { ok, id, status, clientSecret }
+//   POST { items:[{tier,qty}], confirmationToken, ... } → charges the whole cart as Whop line items; returns { ok, id, status, clientSecret }
 // Netlify environment variable (Site configuration → Environment variables):
 //   WHOP_API_KEY   your Whop API key (secret — never put it in the site's code)
 import { WhopClient } from '@whop/sdk';
@@ -48,8 +48,16 @@ export default async (req) => {
 
   let b;
   try { b = await req.json(); } catch { return json(400, { ok: false, error: 'Bad request' }); }
-  const plan = cfg.plans[b.tier];
-  if (!plan) return json(400, { ok: false, error: 'This bundle is not available. Please contact us.' });
+  // Cart: [{ tier, qty }] → Whop line items (one per bundle, quantities summed).
+  const qty = {};
+  for (const it of Array.isArray(b.items) ? b.items.slice(0, 20) : [{ tier: b.tier, qty: 1 }]) {
+    const q = Math.max(1, Math.min(10, Math.floor(Number(it?.qty) || 1)));
+    if (!cfg.plans[it?.tier]) return json(400, { ok: false, error: 'A bundle in your cart is not available. Please contact us.' });
+    qty[it.tier] = Math.min(20, (qty[it.tier] || 0) + q);
+  }
+  const line_items = Object.entries(qty).map(([tier, quantity]) => ({ variant_id: cfg.plans[tier], quantity }));
+  if (!line_items.length) return json(400, { ok: false, error: 'Your cart is empty.' });
+  const summary = Object.entries(qty).map(([t, q]) => `${q}x ${t}`).join(', ');
   if (!clean(b.confirmationToken)) return json(400, { ok: false, error: 'Missing payment details.' });
   const a = b.address || {};
   if (!clean(a.line1) || !clean(a.country, 2) || !clean(b.email)) return json(400, { ok: false, error: 'Please fill in your email and delivery address.' });
@@ -57,16 +65,18 @@ export default async (req) => {
   try {
     const p = await client.payments.create({
       account_id: cfg.accountId,
-      variant_id: plan,
+      line_items,
       confirmation_token: clean(b.confirmationToken, 500),
       email: clean(b.email),
       shipping_address: { name: clean(b.name), line1: clean(a.line1), line2: clean(a.line2), city: clean(a.city), state: clean(a.state), postal_code: clean(a.postal_code, 20), country: clean(a.country, 2) },
-      metadata: { store: 'ruffmission', bundle: String(b.tier), phone: clean(b.phone, 40) || null },
+      metadata: { store: 'ruffmission', cart: summary.slice(0, 200), phone: clean(b.phone, 40) || null },
       return_url: `${origin}/thank-you.html`,
     });
     return json(200, { ok: true, id: p.id, status: p.status, clientSecret: p.client_secret || null });
   } catch (e) {
     console.error('Whop payment failed', e?.statusCode, JSON.stringify(e?.body || e?.message));
-    return json(402, { ok: false, error: errMsg(e) });
+    let msg = errMsg(e);
+    if (/one per order/i.test(msg)) msg = 'Only one of each bundle can be bought per order right now. Please lower the quantity or contact us.';
+    return json(402, { ok: false, error: msg });
   }
 };
