@@ -31,3 +31,11 @@
 
 [functions]
   node_bundler = "esbuild"
+
+# Apple Pay / Google Pay domain verification for Whop embedded checkout.
+# Serves Whop's verification file at the path Apple checks (proxied, so it always matches Whop's current file).
+[[redirects]]
+  from = "/.well-known/apple-developer-merchantid-domain-association"
+  to = "https://whop.com/.well-known/apple-platform-integrator/apple-developer-merchantid-domain-association"
+  status = 200
+  force = true
