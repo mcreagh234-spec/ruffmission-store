@@ -95,6 +95,16 @@
   let payLabel = '';
   const fail = (msg) => { busy = false; if (payLabel) $('#pay-btn').textContent = payLabel; $('.co-overlay').hidden = true; $('#pay-btn').disabled = !ready; showError(msg || ''); };
 
+  const VERSION = 'v3';
+  // Put Whop's branding on screen. Waits only if we had to scroll, so wallet sheets keep the shopper's tap.
+  async function showBranding(force) {
+    const el = $('#whop-branding'), b = el.getBoundingClientRect();
+    if (!force && b.top >= 60 && b.bottom <= innerHeight - 10) return;
+    document.activeElement?.blur?.();
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await new Promise((ok) => setTimeout(ok, force ? 500 : 250));
+  }
+
   async function run() {
     if (busy) return;
     showError('');
@@ -102,18 +112,23 @@
     saveForm();
     // Whop checks that its branding is visible while it creates the token, so nothing may cover the page yet.
     busy = true; payLabel = $('#pay-btn').textContent; $('#pay-btn').disabled = true; $('#pay-btn').textContent = 'Processing…';
-    const br = $('#whop-branding').getBoundingClientRect();
-    if (br.top < 0 || br.bottom > innerHeight) $('#whop-branding').scrollIntoView({ block: 'center', behavior: 'instant' });
+    await showBranding(false);
     const c = customer(), name = `${c.firstName} ${c.lastName}`.trim();
     const address = { line1: c.address.line1, line2: c.address.line2 || undefined, city: c.address.city, state: c.address.state || undefined, postal_code: c.address.zip, country: c.address.country };
     try {
       let tok;
       try {
-        tok = await payments.createConfirmationToken({ billingDetails: { email: c.email, name, phone: c.phone || undefined, address } });
+        const opts = { billingDetails: { email: c.email, name, phone: c.phone || undefined, address } };
+        try { tok = await payments.createConfirmationToken(opts); }
+        catch (e) {
+          if (!String(e?.code || '').concat(e?.message || '').includes('BRANDING_HIDDEN')) throw e;
+          await showBranding(true); // refused before anything was charged: show it and ask once more
+          tok = await payments.createConfirmationToken(opts);
+        }
       } catch (e) {
         if (String(e?.code || e?.message || '').includes('payment_request_cancelled')) return fail('');
         console.error('Whop token failed', e);
-        if (/^\[[A-Z_]+\]/.test(e?.message || '')) throw new Error('We could not start the payment. Your card was not charged. Please refresh and try again.');
+        if (/^\[[A-Z_]+\]/.test(e?.message || '')) throw new Error(`We could not start the payment. Your card was not charged. Please refresh and try again. (${e.message.match(/[A-Z_]{3,}/)?.[0]} ${VERSION})`);
         throw new Error(e?.message ? `Please check your card details: ${e.message}` : 'Please check your card details.');
       }
       $('.co-overlay').hidden = false; // token is created: safe to cover the page now
