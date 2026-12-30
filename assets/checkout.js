@@ -92,14 +92,18 @@
     try { localStorage.removeItem(CART_KEY); } catch {}
     location.href = `thank-you.html?order=${encodeURIComponent(paymentId || '')}`;
   }
-  const fail = (msg) => { busy = false; $('.co-overlay').hidden = true; $('#pay-btn').disabled = !ready; showError(msg || ''); };
+  let payLabel = '';
+  const fail = (msg) => { busy = false; if (payLabel) $('#pay-btn').textContent = payLabel; $('.co-overlay').hidden = true; $('#pay-btn').disabled = !ready; showError(msg || ''); };
 
   async function run() {
     if (busy) return;
     showError('');
     if (!validate()) return;
     saveForm();
-    busy = true; $('.co-overlay').hidden = false; $('#pay-btn').disabled = true;
+    // Whop checks that its branding is visible while it creates the token, so nothing may cover the page yet.
+    busy = true; payLabel = $('#pay-btn').textContent; $('#pay-btn').disabled = true; $('#pay-btn').textContent = 'Processing…';
+    const br = $('#whop-branding').getBoundingClientRect();
+    if (br.top < 0 || br.bottom > innerHeight) $('#whop-branding').scrollIntoView({ block: 'center', behavior: 'instant' });
     const c = customer(), name = `${c.firstName} ${c.lastName}`.trim();
     const address = { line1: c.address.line1, line2: c.address.line2 || undefined, city: c.address.city, state: c.address.state || undefined, postal_code: c.address.zip, country: c.address.country };
     try {
@@ -108,8 +112,11 @@
         tok = await payments.createConfirmationToken({ billingDetails: { email: c.email, name, phone: c.phone || undefined, address } });
       } catch (e) {
         if (String(e?.code || e?.message || '').includes('payment_request_cancelled')) return fail('');
+        console.error('Whop token failed', e);
+        if (/^\[[A-Z_]+\]/.test(e?.message || '')) throw new Error('We could not start the payment. Your card was not charged. Please refresh and try again.');
         throw new Error(e?.message ? `Please check your card details: ${e.message}` : 'Please check your card details.');
       }
+      $('.co-overlay').hidden = false; // token is created: safe to cover the page now
       try { sessionStorage.setItem('tt_pending', JSON.stringify({ value: totalCents / 100, ids: cartIds(), num: itemCount() })); } catch {}
       const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: cartItems(), expectedTotal: totalCents, confirmationToken: tok.confirmationToken, email: c.email, phone: c.phone, name, address }) });
@@ -117,6 +124,7 @@
       if (!res.ok || !j.ok) throw new Error(j.error || 'Payment failed. Please try again.');
       if (j.status === 'paid') return done(j.id);
       if (!j.clientSecret) throw new Error('Payment could not be completed. Please try again.');
+      $('.co-overlay').hidden = true; // keep any bank verification step uncovered
       const r = await window.WhopElements().payments.handleNextAction({ clientSecret: j.clientSecret, returnUrl: location.origin + '/thank-you.html' });
       if (r.redirected) return; // bank/3DS page; they come back to thank-you.html
       if (r.status === 'succeeded' || r.status === 'paid' || r.status === 'processing') return done(j.id);
